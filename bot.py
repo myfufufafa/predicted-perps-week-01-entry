@@ -108,18 +108,6 @@ def save_state(path: Path, state: dict[str, Any]) -> None:
     tmp.replace(path)
 
 
-def fetch_prices() -> dict[str, float]:
-    mids = http_json(HYPERLIQUID_INFO, {"type": "allMids"}, retryable=True)
-    prices = {}
-    for base, symbol in zip(strategy.ASSETS, strategy.SYMBOLS):
-        raw = mids.get(base) if isinstance(mids, dict) else None
-        if raw is not None:
-            price = float(raw)
-            if math.isfinite(price) and price > 0:
-                prices[symbol] = price
-    return prices
-
-
 def fetch_weekly_closes(base: str) -> list[float]:
     now = datetime.now(timezone.utc)
     start = now - timedelta(days=7)
@@ -275,11 +263,16 @@ def main(argv: list[str] | None = None) -> int:
             if float(item.get("filled_qty") or 0) > 0:
                 perp_fills += 1
 
-    prices = fetch_prices()
+    # Reference price per asset is the latest daily candle close
+    # (the current day's partial candle), which is plenty for
+    # sizing a 6%-gross book and keeps every request small.
+    prices: dict[str, float] = {}
     directions: dict[str, int] = {}
     changes: dict[str, float | None] = {}
-    for base in strategy.ASSETS:
+    for base, symbol in zip(strategy.ASSETS, strategy.SYMBOLS):
         closes = fetch_weekly_closes(base)
+        if closes:
+            prices[symbol] = closes[-1]
         changes[base] = strategy.trend_change(closes)
         directions[base] = strategy.trend_direction(closes)
     directions = strategy.choose_directions(directions, changes)
